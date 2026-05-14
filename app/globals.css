@@ -1,0 +1,41 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  @apply bg-bg text-zinc-100 antialiased;
+  background-image: radial-gradient(ellipse 120% 80% at 50% -20%, rgba(124, 111, 255, 0.12), transparent);
+}
+
+.glow-dot {
+  @apply h-2 w-2 rounded-full bg-accent shadow-glow-sm;
+  animation: pulseGlow 2.2s ease-in-out infinite;
+}
+
+@keyframes pulseGlow {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 8px rgba(124, 111, 255, 0.45);
+  }
+  50% {
+    opacity: 0.65;
+    box-shadow: 0 0 14px rgba(124, 111, 255, 0.85);
+  }
+}
+
+.scroll-thin::-webkit-scrollbar {
+  width: 6px;
+}
+.scroll-thin::-webkit-scrollbar-thumb {
+  @apply rounded-full bg-zinc-700;
+}
