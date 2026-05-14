@@ -2,6 +2,11 @@
 
 import { useRef, useState } from "react";
 import type { ChatMessage } from "@/lib/types";
+import type { CalendarIntent } from "@/lib/calendarIntent";
+import {
+  extractCalendarIntentsFromAssistantText,
+  stripCalendarIntentMarkers,
+} from "@/lib/calendarIntent";
 
 const QUICK_ACTIONS = [
   { label: "תכנן לי את היום", text: "תכנן לי את היום לפי האירועים והמשימות שיש לי. תן סדר עדיפויות וחלונות זמן." },
@@ -10,18 +15,78 @@ const QUICK_ACTIONS = [
   { label: "סיכום אירועים", text: "תן סיכום קצר של האירועים החשובים להמשך היום והשבוע." },
 ];
 
+async function executeCalendarIntents(intents: CalendarIntent[]): Promise<string[]> {
+  const lines: string[] = [];
+  for (const intent of intents) {
+    try {
+      if (intent.action === "create_event") {
+        const res = await fetch("/api/calendar", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            summary: intent.title,
+            description: intent.description,
+            start: intent.start,
+            end: intent.end,
+          }),
+        });
+        if (!res.ok) {
+          const t = await res.text();
+          throw new Error(t || res.statusText);
+        }
+        lines.push("✅ נוסף ליומן");
+        continue;
+      }
+      if (intent.action === "update_event") {
+        const res = await fetch("/api/calendar", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: intent.event_id,
+            summary: intent.title,
+            description: intent.description,
+            start: intent.start,
+            end: intent.end,
+          }),
+        });
+        if (!res.ok) {
+          const t = await res.text();
+          throw new Error(t || res.statusText);
+        }
+        lines.push("✅ האירוע עודכן ביומן");
+        continue;
+      }
+      if (intent.action === "delete_event") {
+        const res = await fetch(`/api/calendar?id=${encodeURIComponent(intent.event_id)}`, {
+          method: "DELETE",
+        });
+        if (!res.ok) {
+          const t = await res.text();
+          throw new Error(t || res.statusText);
+        }
+        lines.push("✅ האירוע נמחק מהיומן");
+        continue;
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "שגיאה";
+      lines.push(`❌ לא הצלחתי לעדכן את היומן: ${msg}`);
+    }
+  }
+  return lines;
+}
+
 export function ChatView({
   displayName,
   messages,
   onMessagesChange,
   context,
-  onAfterCalendarTool,
+  onAfterCalendarChange,
 }: {
   displayName: string;
   messages: ChatMessage[];
   onMessagesChange: (m: ChatMessage[]) => void;
   context: string;
-  onAfterCalendarTool: () => void;
+  onAfterCalendarChange: () => void;
 }) {
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
@@ -60,7 +125,20 @@ export function ChatView({
         assistant += decoder.decode(value, { stream: true });
         onMessagesChange([...next, { role: "assistant", content: assistant }]);
       }
-      onAfterCalendarTool();
+
+      const intents = extractCalendarIntentsFromAssistantText(assistant);
+      const visible = stripCalendarIntentMarkers(assistant);
+      let finalText = visible;
+      if (intents.length) {
+        const confirmations = await executeCalendarIntents(intents);
+        if (confirmations.length) {
+          finalText = `${visible}\n\n${confirmations.join("\n")}`;
+        }
+        onMessagesChange([...next, { role: "assistant", content: finalText }]);
+        onAfterCalendarChange();
+      } else {
+        onMessagesChange([...next, { role: "assistant", content: finalText }]);
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : "שגיאה";
       onMessagesChange([
@@ -92,7 +170,8 @@ export function ChatView({
       <div className="scroll-thin flex flex-1 flex-col gap-3 overflow-y-auto rounded-3xl border border-zinc-800/80 bg-surface/80 p-3">
         {messages.length === 0 && (
           <p className="text-center text-sm text-zinc-500">
-            שלום {displayName} — איך אפשר לעזור? אפשר לבקש תכנון יום, עדכון אירוע ביומן, או סדר עדיפויות.
+            שלום {displayName} — איך אפשר לעזור? אפשר לבקש תכנון יום, או לבקש ליצור/לעדכן/למחוק אירוע ביומן
+            (למשל: &quot;תוסיף לי פגישה מחר ב-15:00&quot;).
           </p>
         )}
         {messages.map((m, i) => (

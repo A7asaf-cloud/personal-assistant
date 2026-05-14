@@ -36,7 +36,7 @@ export async function listPrimaryEvents(
     timeMax: timeMax.toISOString(),
     singleEvents: true,
     orderBy: "startTime",
-    maxResults: 250,
+    maxResults: 2500,
   });
   const items = res.data.items ?? [];
   return items.filter((x) => x.id).map((x) => toBriefEvent(x));
@@ -92,4 +92,9 @@ export async function updateEvent(
     requestBody,
   });
   return res.data;
+}
+
+export async function deleteEvent(accessToken: string, eventId: string) {
+  const cal = getCalendarClient(accessToken);
+  await cal.events.delete({ calendarId: "primary", eventId });
 }

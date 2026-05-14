@@ -28,13 +28,13 @@ export function TodayView({
   events,
   tasks,
   eventsError,
-  isSignedIn,
+  calendarConnected,
 }: {
   displayName: string;
   events: AppCalendarEvent[];
   tasks: AppTask[];
   eventsError: string | null;
-  isSignedIn: boolean;
+  calendarConnected: boolean;
 }) {
   const [tick, setTick] = useState(() => new Date());
   useEffect(() => {
@@ -85,7 +85,7 @@ export function TodayView({
       <div className="rounded-3xl border border-zinc-800/80 bg-surface/90 p-4">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-white">האירוע הבא</h2>
-          {!isSignedIn && (
+          {!calendarConnected && (
             <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">לא מחובר</span>
           )}
         </div>
@@ -112,7 +112,7 @@ export function TodayView({
           </div>
         )}
         {!eventsError && !nxt && (
-          <p className="text-sm text-zinc-500">{isSignedIn ? "אין אירועים קרובים" : "התחבר כדי לראות אירועים"}</p>
+          <p className="text-sm text-zinc-500">{calendarConnected ? "אין אירועים קרובים" : "חבר את Google Calendar כדי לראות אירועים"}</p>
         )}
       </div>
 

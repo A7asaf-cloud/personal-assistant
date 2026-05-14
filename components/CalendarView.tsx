@@ -45,12 +45,12 @@ function dayKeyFromDate(d: Date) {
 
 export function CalendarView({
   events,
-  isSignedIn,
+  calendarConnected,
   eventsError,
   onRefresh,
 }: {
   events: AppCalendarEvent[];
-  isSignedIn: boolean;
+  calendarConnected: boolean;
   eventsError: string | null;
   onRefresh: () => void;
 }) {
@@ -132,7 +132,7 @@ export function CalendarView({
         </button>
       </div>
 
-      {!isSignedIn && (
+      {!calendarConnected && (
         <p className="rounded-2xl border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-center text-xs text-amber-200">
           התחבר לגוגל כדי לסנכרן אירועים
         </p>

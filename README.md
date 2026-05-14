@@ -1,6 +1,6 @@
 # Personal assistant (Next.js)
 
-Hebrew RTL personal assistant: Google Calendar, local tasks, and Anthropic chat.
+Hebrew RTL personal assistant: **Google Calendar** (OAuth + read/write), local tasks, and Anthropic chat with **natural-language calendar intents**.
 
 ## Run locally
 
@@ -10,48 +10,39 @@ cp .env.example .env.local   # Windows: copy .env.example .env.local
 npm run dev
 ```
 
-Fill `ANTHROPIC_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `NEXTAUTH_SECRET`, and `NEXTAUTH_URL` (local: `http://localhost:3000`).
+Fill at least `ANTHROPIC_API_KEY`, `GOOGLE_CLIENT_ID`, and `GOOGLE_CLIENT_SECRET`. Set **`GOOGLE_REDIRECT_URI`** to match Google Cloud (see below), or set **`NEXTAUTH_URL`** to `http://localhost:3000` so the app builds the callback as `{NEXTAUTH_URL}/api/auth/google/callback`.
+
+Open the app → **חבר Google Calendar** → complete OAuth → you return with an httpOnly cookie (and optional `GOOGLE_REFRESH_TOKEN` for `.env` / Vercel).
+
+## Google Cloud Console (Calendar + OAuth)
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/).
+2. **Create project** (or pick an existing one).
+3. **APIs & Services → Library** → enable **Google Calendar API**.
+4. **APIs & Services → Credentials → Create credentials → OAuth client ID** → type **Web application**.
+5. Under **Authorized redirect URIs**, add **exactly** (adjust host):
+   - Local: `http://localhost:3000/api/auth/google/callback`
+   - Production: `https://your-app.vercel.app/api/auth/google/callback`
+6. Copy **Client ID** and **Client secret** into `.env.local` as `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`.
+7. Set `GOOGLE_REDIRECT_URI` to the same callback URL you registered (recommended), or rely on `NEXTAUTH_URL` + auto path.
+
+### Scopes used
+
+The app requests:
+
+- `https://www.googleapis.com/auth/calendar`
+- `https://www.googleapis.com/auth/calendar.events`
+- plus `openid email profile` for displaying the connected account.
+
+## Calendar behavior
+
+- **Read**: `GET /api/calendar` loads **primary** calendar from **7 days ago** through **90 days ahead** (override with `timeMin` / `timeMax` query params if needed).
+- **Create / update / delete from chat**: the model may append hidden blocks `---CAL_INTENT--- … ---END_CAL_INTENT---` with JSON. The UI strips them and calls `/api/calendar` (POST / PATCH / DELETE). Confirmations are in **Hebrew** (for example `✅ נוסף ליומן`).
 
 ## GitHub + phone + desktop
 
-This app is not a static file you open from GitHub. You **push the code to GitHub**, then **deploy** it to a host (recommended: **Vercel**) so you get an `https://…` URL that works on **phone and computer**.
-
-### 1) Push to GitHub
-
-```bash
-git init
-git add -A
-git commit -m "Initial commit: personal assistant app"
-```
-
-On GitHub: **New repository** (empty, no README). Then:
-
-```bash
-git remote add origin https://github.com/<YOU>/<REPO>.git
-git branch -M main
-git push -u origin main
-```
-
-### 2) Deploy on Vercel
-
-1. Import the GitHub repo in [Vercel](https://vercel.com/).
-2. Add the same environment variables as in `.env.example`.
-3. Set **`NEXTAUTH_URL`** to your production URL, e.g. `https://<project>.vercel.app` (no trailing slash).
-
-### 3) Google OAuth redirect
-
-In Google Cloud Console → OAuth client → **Authorized redirect URIs**, add:
-
-- `https://<project>.vercel.app/api/auth/callback/google`
-
-Keep your local redirect too if you still develop locally:
-
-- `http://localhost:3000/api/auth/callback/google`
-
-### 4) Anthropic model
-
-If the default model fails, set **`ANTHROPIC_MODEL`** in Vercel to a model your account supports.
+Push this repo to GitHub, then deploy on **Vercel** (or similar) so you get an `https://…` URL for both phone and computer. Set the same environment variables in the host dashboard, including **`GOOGLE_REDIRECT_URI`** for production and the matching entry in Google OAuth.
 
 ## Security
 
-Never commit `.env` or `.env.local`. Only commit `.env.example`.
+Never commit `.env` / `.env.local` or paste `GOOGLE_REFRESH_TOKEN` into Git. Only commit `.env.example`.

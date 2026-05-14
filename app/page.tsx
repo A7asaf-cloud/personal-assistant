@@ -1,6 +1,5 @@
 "use client";
 
-import { useSession, signIn, signOut } from "next-auth/react";
 import type { AppCalendarEvent, AppTask, ChatMessage } from "@/lib/types";
 import { USER_TIMEZONE } from "@/lib/userContext";
 import { TodayView } from "@/components/TodayView";
@@ -12,6 +11,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { buildAssistantContext } from "@/lib/buildContext";
 
 const TASKS_KEY = "pa-tasks-v1";
+
+type CalendarStatus = { connected: boolean; email?: string };
 
 function loadTasks(): AppTask[] {
   if (typeof window === "undefined") return [];
@@ -26,12 +27,12 @@ function loadTasks(): AppTask[] {
 }
 
 export default function HomePage() {
-  const { data: session, status } = useSession();
   const [tab, setTab] = useState<AppTab>("today");
   const [tasks, setTasks] = useState<AppTask[]>([]);
   const [events, setEvents] = useState<AppCalendarEvent[]>([]);
   const [eventsError, setEventsError] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [calendarStatus, setCalendarStatus] = useState<CalendarStatus>({ connected: false });
 
   useEffect(() => {
     setTasks(loadTasks());
@@ -45,19 +46,31 @@ export default function HomePage() {
     }
   }, [tasks]);
 
+  const refreshCalendarStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/google/status");
+      const data = (await res.json()) as CalendarStatus;
+      setCalendarStatus(data);
+    } catch {
+      setCalendarStatus({ connected: false });
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshCalendarStatus();
+  }, [refreshCalendarStatus]);
+
   const refreshEvents = useCallback(async () => {
-    if (!session?.accessToken) {
+    if (!calendarStatus.connected) {
       setEvents([]);
       return;
     }
     setEventsError(null);
-    const timeMin = new Date(Date.now() - 14 * 86400000).toISOString();
-    const timeMax = new Date(Date.now() + 120 * 86400000).toISOString();
     try {
-      const res = await fetch(`/api/calendar?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}`);
+      const res = await fetch("/api/calendar");
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        throw new Error(j.error ?? res.statusText);
+        throw new Error((j as { error?: string }).error ?? res.statusText);
       }
       const data = await res.json();
       setEvents(data.events ?? []);
@@ -65,7 +78,7 @@ export default function HomePage() {
       setEventsError(e instanceof Error ? e.message : "שגיאת יומן");
       setEvents([]);
     }
-  }, [session?.accessToken]);
+  }, [calendarStatus.connected]);
 
   useEffect(() => {
     void refreshEvents();
@@ -77,15 +90,22 @@ export default function HomePage() {
       now: n,
       events,
       tasks,
-      displayName: session?.user?.name,
+      displayName: calendarStatus.email ?? "Asaf",
     });
-  }, [events, tasks, session?.user?.name]);
+  }, [events, tasks, calendarStatus.email]);
 
   const onCalendarChanged = useCallback(() => {
     void refreshEvents();
-  }, [refreshEvents]);
+    void refreshCalendarStatus();
+  }, [refreshEvents, refreshCalendarStatus]);
 
-  const displayName = session?.user?.name?.trim() || "Asaf";
+  const displayName = calendarStatus.email?.split("@")[0]?.trim() || "Asaf";
+
+  const disconnectCalendar = async () => {
+    await fetch("/api/auth/google/disconnect", { method: "POST" });
+    await refreshCalendarStatus();
+    setEvents([]);
+  };
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-app flex-col px-3 pb-24 pt-4">
@@ -98,29 +118,28 @@ export default function HomePage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {status === "authenticated" ? (
+          {calendarStatus.connected ? (
             <button
               type="button"
-              onClick={() => signOut()}
+              onClick={() => void disconnectCalendar()}
               className="rounded-xl border border-zinc-700 bg-surface px-3 py-1.5 text-xs text-zinc-200 transition hover:border-accent/50 hover:text-white"
             >
-              התנתק
+              נתק יומן
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={() => signIn("google")}
+            <a
+              href="/api/auth/google"
               className="rounded-xl bg-accent px-3 py-1.5 text-xs font-medium text-white shadow-glow transition hover:opacity-95"
             >
-              התחבר לגוגל
-            </button>
+              חבר Google Calendar
+            </a>
           )}
         </div>
       </header>
 
       <p className="mb-3 text-center text-[11px] text-zinc-500">
         אזור זמן: {USER_TIMEZONE}
-        {session?.error ? ` · ${session.error}` : ""}
+        {calendarStatus.connected ? " · יומן מחובר" : " · יומן לא מחובר"}
       </p>
 
       <main className="flex-1">
@@ -130,13 +149,13 @@ export default function HomePage() {
             events={events}
             tasks={tasks}
             eventsError={eventsError}
-            isSignedIn={status === "authenticated"}
+            calendarConnected={calendarStatus.connected}
           />
         )}
         {tab === "calendar" && (
           <CalendarView
             events={events}
-            isSignedIn={status === "authenticated"}
+            calendarConnected={calendarStatus.connected}
             eventsError={eventsError}
             onRefresh={refreshEvents}
           />
@@ -148,7 +167,7 @@ export default function HomePage() {
             messages={chatMessages}
             onMessagesChange={setChatMessages}
             context={contextString}
-            onAfterCalendarTool={onCalendarChanged}
+            onAfterCalendarChange={onCalendarChanged}
           />
         )}
       </main>

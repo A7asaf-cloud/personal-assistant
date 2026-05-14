@@ -1,13 +1,24 @@
-import { getServerSession } from "next-auth";
 import Anthropic from "@anthropic-ai/sdk";
-import { authOptions } from "@/lib/auth";
 import { getAnthropicClient, getAnthropicModel } from "@/lib/anthropic";
-import { createEvent, updateEvent } from "@/lib/googleCalendar";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
+export const dynamic = "force-dynamic";
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
+
+const CAL_INTENT_RULES = `כאשר המשתמש מבקש ליצור, לעדכן או למחוק אירוע ביומן Google, הוסף בסוף התשובה (אחרי ההסבר לבני אדם) בלוק טכני בדיוק בפורמט הבא, כולל שורות ההפרדה:
+
+---CAL_INTENT---
+{"action":"create_event","title":"כותרת","start":"ISO-8601","end":"ISO-8601","description":"אופציונלי"}
+---END_CAL_INTENT---
+
+פעולות נתמכות:
+- create_event: שדות חובה title (או summary), start, end — תאריכי ISO עם אזור זמן (מומלץ +03:00 לישראל).
+- update_event: שדה חובה event_id, ושדות אופציונליים title/start/end/description.
+- delete_event: שדה חובה event_id.
+
+אפשר לכלול מספר בלוקים ברורים אם יש כמה פעולות. אל תשלב את ה-JSON בתוך משפט רגיל — רק בתוך הבלוקים המסומנים.`;
 
 const ASSOCIATE_SYSTEM = `אתה עוזר אישי מקצועי (Associate). שם המשתמש מופיע בקשר JSON תחת userName.
 - שפה: עברית, כיוון ממשק RTL — ענה בעברית טבעית ותמציתית.
@@ -15,40 +26,7 @@ const ASSOCIATE_SYSTEM = `אתה עוזר אישי מקצועי (Associate). ש�
 - אתה מקבל הקשר (JSON) על אירועים קרובים ומשימות פתוחות — השתמש בו לתכנון יומי חכם, לזהות חפיפות, ולהציע סדר עדיפויות.
 - כשמתאים, הצע בלוקי זמן (חלון התחלה–סיום) ושאל אישור לפני יצירת אירועים רגישים.
 - אם אין חיבור ליומן גוגל, אל תבטיח סנכרון — הסבר מה חסר.
-- כלי יומן: השתמש בהם רק כשהמשתמש מבקש ליצור/לעדכן אירוע בפועל.`;
-
-const calendarTools = [
-  {
-    name: "calendar_create_event",
-    description:
-      "יצירת אירוע ביומן Google הראשי של המשתמש. דורש זמני התחלה וסיום בפורמט ISO-8601 (כולל אזור זמן או local עם היסט).",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        summary: { type: "string", description: "כותרת האירוע" },
-        description: { type: "string", description: "תיאור אופציונלי" },
-        start_iso: { type: "string", description: "התחלה, למשל 2026-05-14T10:00:00+03:00" },
-        end_iso: { type: "string", description: "סיום" },
-      },
-      required: ["summary", "start_iso", "end_iso"],
-    },
-  },
-  {
-    name: "calendar_update_event",
-    description: "עדכון אירוע קיים לפי event_id מההקשר או מהשיחה.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        event_id: { type: "string" },
-        summary: { type: "string" },
-        description: { type: "string" },
-        start_iso: { type: "string" },
-        end_iso: { type: "string" },
-      },
-      required: ["event_id"],
-    },
-  },
-];
+${CAL_INTENT_RULES}`;
 
 function toAnthropicMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
   return messages.map((m) => ({
@@ -57,67 +35,7 @@ function toAnthropicMessages(messages: ChatMessage[]): Anthropic.MessageParam[] 
   }));
 }
 
-async function runCalendarTool(
-  name: string,
-  input: unknown,
-  accessToken: string | undefined
-): Promise<string> {
-  if (!accessToken) {
-    return JSON.stringify({ ok: false, error: "לא מחוברים לגוגל — התחבר כדי לנהל אירועים." });
-  }
-  try {
-    if (name === "calendar_create_event") {
-      const i = input as {
-        summary: string;
-        description?: string;
-        start_iso: string;
-        end_iso: string;
-      };
-      const data = await createEvent(accessToken, {
-        summary: i.summary,
-        description: i.description,
-        start: i.start_iso,
-        end: i.end_iso,
-      });
-      return JSON.stringify({
-        ok: true,
-        eventId: data.id,
-        htmlLink: data.htmlLink,
-        message: "האירוע נוצר",
-      });
-    }
-    if (name === "calendar_update_event") {
-      const i = input as {
-        event_id: string;
-        summary?: string;
-        description?: string;
-        start_iso?: string;
-        end_iso?: string;
-      };
-      const data = await updateEvent(accessToken, i.event_id, {
-        summary: i.summary,
-        description: i.description,
-        start: i.start_iso,
-        end: i.end_iso,
-      });
-      return JSON.stringify({
-        ok: true,
-        eventId: data.id,
-        htmlLink: data.htmlLink,
-        message: "האירוע עודכן",
-      });
-    }
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return JSON.stringify({ ok: false, error: msg });
-  }
-  return JSON.stringify({ ok: false, error: "כלי לא מוכר" });
-}
-
 export async function POST(req: Request) {
-  const session = await getServerSession(authOptions);
-  const accessToken = session?.accessToken;
-
   let body: { messages?: ChatMessage[]; context?: string };
   try {
     body = await req.json();
@@ -148,50 +66,22 @@ export async function POST(req: Request) {
   const readable = new ReadableStream({
     async start(controller) {
       try {
-        let conversation = toAnthropicMessages(messages);
-        const maxRounds = 5;
-        for (let round = 0; round < maxRounds; round++) {
-          const stream = anthropic.messages.stream({
-            model,
-            max_tokens: 8192,
-            system,
-            messages: conversation,
-            tools: calendarTools,
-          });
+        const conversation = toAnthropicMessages(messages);
+        const stream = anthropic.messages.stream({
+          model,
+          max_tokens: 8192,
+          system,
+          messages: conversation,
+        });
 
-          for await (const event of stream) {
-            if (
-              event.type === "content_block_delta" &&
-              event.delta.type === "text_delta" &&
-              "text" in event.delta
-            ) {
-              controller.enqueue(encoder.encode(event.delta.text));
-            }
+        for await (const event of stream) {
+          if (
+            event.type === "content_block_delta" &&
+            event.delta.type === "text_delta" &&
+            "text" in event.delta
+          ) {
+            controller.enqueue(encoder.encode(event.delta.text));
           }
-
-          const final = await stream.finalMessage();
-          const blocks = final.content;
-          const toolUses = blocks.filter((b) => b.type === "tool_use");
-
-          if (!toolUses.length) {
-            break;
-          }
-
-          const toolResultBlocks: Anthropic.ToolResultBlockParam[] = [];
-          for (const tu of toolUses) {
-            const payload = await runCalendarTool(tu.name, tu.input, accessToken);
-            toolResultBlocks.push({
-              type: "tool_result",
-              tool_use_id: tu.id,
-              content: payload,
-            });
-          }
-
-          conversation = [
-            ...conversation,
-            { role: "assistant", content: blocks },
-            { role: "user", content: toolResultBlocks },
-          ];
         }
         controller.close();
       } catch (e) {
